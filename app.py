@@ -1,155 +1,346 @@
-
-import streamlit as st
+‏import streamlit as st
 import pandas as pd
 import numpy as np
-import plotly.express as px
+import matplotlib.pyplot as plt
+from scipy.signal import find_peaks, savgol_filter
 from io import BytesIO
 from datetime import datetime
 
-st.set_page_config(page_title="SPLICE-LENS", page_icon="🧬", layout="wide")
-
-st.markdown("""
-<style>
-.stApp {background: #081522; color: #eaf2f8;}
-[data-testid="stSidebar"] {background: #102438;}
-h1,h2,h3 {color: #72e0d2;}
-div[data-testid="stMetric"] {background:#102438;padding:16px;border-radius:12px;border:1px solid #24445b;}
-</style>
-""", unsafe_allow_html=True)
+st.set_page_config(
+    page_title="SPLICE-LENS",
+    page_icon="🧬",
+    layout="wide"
+)
 
 st.title("🧬 SPLICE-LENS")
-st.caption("An optical and computational research platform for exploratory analysis of RNA splicing patterns")
-st.info("Research prototype • Synthetic/demo data only • Not for clinical diagnosis or treatment decisions")
+st.subheader("Advanced Splicing Signal Analysis Platform")
 
-with st.sidebar:
-    st.header("Workspace")
-    project = st.text_input("Project name", "Splicing pilot study")
-    sample_group = st.selectbox("Sample group", ["WT vs Variant", "Control vs Treatment", "Exploratory dataset"])
-    st.divider()
-    st.markdown("**Expected CSV columns**")
-    st.code("position,signal", language="text")
-    st.caption("Optional column: sample (for multiple traces)")
+st.info(
+    "Research prototype for exploratory signal analysis. "
+    "Candidate peaks do not establish splice isoform identity."
+)
 
-st.header("1. Upload experimental data")
-uploaded = st.file_uploader("Upload CSV file", type=["csv"])
+# Sidebar
+st.sidebar.header("Analysis settings")
 
-def demo_data():
-    x = np.linspace(0, 1000, 1001)
-    y = 0.08 + 0.00003*x + 0.015*np.sin(x/24)
-    for mu, amp, sig in [(180, .65, 17), (420, .38, 23), (720, .82, 20)]:
-        y += amp*np.exp(-0.5*((x-mu)/sig)**2)
-    y += np.random.default_rng(7).normal(0, .008, len(x))
-    return pd.DataFrame({"position": x, "signal": y})
+threshold = st.sidebar.slider(
+    "Peak threshold (%)",
+    1, 100, 20
+)
 
-if uploaded:
-    try:
-        raw = pd.read_csv(uploaded)
-    except Exception as e:
-        st.error(f"Could not read CSV: {e}")
-        st.stop()
-else:
-    st.warning("No file uploaded. Showing a clearly labelled synthetic example so you can explore the interface.")
-    raw = demo_data()
+smooth = st.sidebar.checkbox(
+    "Apply Savitzky-Golay smoothing",
+    value=True
+)
 
-if not {"position", "signal"}.issubset(raw.columns):
-    st.error("CSV must contain numeric columns named 'position' and 'signal'.")
-    st.stop()
+baseline = st.sidebar.checkbox(
+    "Apply baseline correction",
+    value=True
+)
 
-raw["position"] = pd.to_numeric(raw["position"], errors="coerce")
-raw["signal"] = pd.to_numeric(raw["signal"], errors="coerce")
-raw = raw.dropna(subset=["position", "signal"]).sort_values("position")
-if len(raw) < 5:
-    st.error("At least five valid data points are required.")
-    st.stop()
+min_distance = st.sidebar.slider(
+    "Minimum peak distance",
+    1, 100, 10
+)
 
-st.write(f"**Dataset:** {len(raw):,} valid points")
-st.dataframe(raw.head(8), use_container_width=True)
+uploaded_file = st.file_uploader(
+    "Upload CSV data",
+    type=["csv"]
+)
 
-st.header("2. Signal processing")
-c1, c2, c3 = st.columns(3)
-with c1:
-    baseline_window = st.slider("Baseline window (points)", 5, min(101, max(5, len(raw)//2*2-1)), min(31, max(5, len(raw)//2*2-1)), step=2)
-with c2:
-    smooth_window = st.slider("Smoothing window (points)", 1, 31, 5, step=2)
-with c3:
-    threshold_pct = st.slider("Peak threshold (% of corrected max)", 5, 90, 20)
+def analyze_signal(data, group_name):
+    data = data.copy()
 
-# Robust rolling-minimum baseline approximation; centered rolling quantile.
-signal = raw["signal"].astype(float)
-baseline = signal.rolling(window=baseline_window, center=True, min_periods=1).quantile(0.10)
-corrected = (signal - baseline).clip(lower=0)
-if smooth_window > 1:
-    smoothed = corrected.rolling(window=smooth_window, center=True, min_periods=1).mean()
-else:
-    smoothed = corrected
-max_signal = float(smoothed.max()) if len(smoothed) else 0.0
-threshold = max_signal * threshold_pct / 100
+    data["position"] = pd.to_numeric(
+        data["position"], errors="coerce"
+    )
+    data["signal"] = pd.to_numeric(
+        data["signal"], errors="coerce"
+    )
 
-# Local maxima above threshold, with a simple minimum-separation rule.
-y = smoothed.to_numpy()
-x = raw["position"].to_numpy()
-candidates = [i for i in range(1, len(y)-1) if y[i] >= y[i-1] and y[i] > y[i+1] and y[i] >= threshold]
-peaks = []
-min_sep = max(3, smooth_window)
-for idx in sorted(candidates, key=lambda i: y[i], reverse=True):
-    if all(abs(idx-p) >= min_sep for p in peaks):
-        peaks.append(idx)
-peaks = sorted(peaks)
+    data = data.dropna(
+        subset=["position", "signal"]
+    )
 
-plot_df = pd.DataFrame({"position": x, "Raw signal": signal, "Corrected & smoothed": smoothed, "Estimated baseline": baseline})
-fig = px.line(plot_df, x="position", y=["Raw signal", "Corrected & smoothed", "Estimated baseline"],
-              title="Signal trace and baseline correction", template="plotly_dark")
-for i in peaks:
-    fig.add_scatter(x=[x[i]], y=[y[i]], mode="markers+text", text=[f"Peak {len([p for p in peaks if p<=i])}"],
-                    textposition="top center", name="Detected peak", marker=dict(size=10))
-st.plotly_chart(fig, use_container_width=True)
+    data = data.groupby(
+        "position", as_index=False
+    )["signal"].mean()
 
-st.header("3. Detected features")
-if peaks:
-    peak_table = pd.DataFrame({
-        "Peak": [f"P{i+1}" for i in range(len(peaks))],
-        "Position": [float(x[i]) for i in peaks],
-        "Corrected intensity": [float(y[i]) for i in peaks],
-    })
-    peak_table["Relative intensity (%)"] = 100*peak_table["Corrected intensity"]/max_signal if max_signal else 0
-    st.dataframe(peak_table.round(4), use_container_width=True)
-else:
-    peak_table = pd.DataFrame(columns=["Peak", "Position", "Corrected intensity", "Relative intensity (%)"])
-    st.warning("No peaks met the current threshold. Adjust the threshold or review the input data.")
+    data = data.sort_values("position")
 
-st.header("4. Exploratory interpretation")
-if len(peaks) > 0:
-    st.write(f"The processing pipeline detected **{len(peaks)} candidate peak(s)** above the selected threshold.")
-    st.write("Peak positions and relative intensities are descriptive signal features. They are not, by themselves, proof of a specific splice isoform.")
-    if len(peaks) >= 2:
-        st.write("Multiple peaks may indicate multiple signal components. Their biological identity must be assigned using the experiment's validated reference method.")
+    x = data["position"].to_numpy()
+    y = data["signal"].to_numpy()
+
+    if len(y) < 3:
+        raise ValueError(
+            f"{group_name}: insufficient data points."
+        )
+
+    if baseline and len(y) >= 5:
+        window = min(101, len(y))
+        if window % 2 == 0:
+            window -= 1
+
+        corrected = y - pd.Series(y).rolling(
+            window, center=True,
+            min_periods=1
+        ).quantile(0.10).to_numpy()
+
+        corrected = np.maximum(corrected, 0)
     else:
-        st.write("A single dominant peak was detected in this trace. Confirm the result with replicate measurements and appropriate controls.")
+        corrected = y - np.min(y)
+        corrected = np.maximum(corrected, 0)
+
+    if smooth and len(y) >= 5:
+        window = min(11, len(y))
+        if window % 2 == 0:
+            window -= 1
+
+        signal = savgol_filter(
+            corrected, window, 2
+        )
+        signal = np.maximum(signal, 0)
+    else:
+        signal = corrected
+
+    max_value = float(np.max(signal))
+
+    if max_value <= 0:
+        peaks = np.array([], dtype=int)
+        properties = {}
+    else:
+        peaks, properties = find_peaks(
+            signal,
+            height=max_value * threshold / 100,
+            distance=min_distance,
+            prominence=max_value * 0.02
+        )
+
+    peak_table = pd.DataFrame({
+        "Position": x[peaks],
+        "Corrected intensity": signal[peaks],
+        "Relative intensity (%)": (
+            signal[peaks] / max_value * 100
+        ) if max_value > 0 else []
+    })
+
+    return {
+        "group": group_name,
+        "x": x,
+        "raw": y,
+        "signal": signal,
+        "peaks": peaks,
+        "table": peak_table,
+        "count": len(peaks),
+        "maximum": max_value
+    }
+
+
+def create_pdf(results, threshold):
+    from matplotlib.backends.backend_pdf import PdfPages
+
+    output = BytesIO()
+
+    with PdfPages(output) as pdf:
+        fig, ax = plt.subplots(figsize=(10, 5))
+
+        for result in results:
+            ax.plot(
+                result["x"],
+                result["signal"],
+                label=result["group"]
+            )
+
+            ax.scatter(
+                result["x"][result["peaks"]],
+                result["signal"][result["peaks"]]
+            )
+
+        ax.set_title("SPLICE-LENS Signal Comparison")
+        ax.set_xlabel("Position")
+        ax.set_ylabel("Corrected intensity")
+        ax.legend()
+        ax.grid(alpha=0.2)
+
+        pdf.savefig(fig, bbox_inches="tight")
+        plt.close(fig)
+
+        fig, ax = plt.subplots(figsize=(10, 5))
+        ax.axis("off")
+
+        report = [
+            "SPLICE-LENS RESEARCH REPORT",
+            "",
+            f"Generated: {datetime.now().isoformat()}",
+            f"Threshold: {threshold}%",
+            "",
+            "Peak summary:"
+        ]
+
+        for result in results:
+            report.extend([
+                "",
+                f"Group: {result['group']}",
+                f"Input points: {len(result['x'])}",
+                f"Candidate peaks: {result['count']}",
+                f"Maximum intensity: {result['maximum']:.3f}"
+            ])
+
+        report.extend([
+            "",
+            "Interpretation and limitations:",
+            "Peak detection identifies signal features only.",
+            "It does not establish splice isoform identity.",
+            "Validated reference data and experimental",
+            "evidence are required for biological conclusions.",
+            "",
+            "This prototype is not a clinical diagnostic tool."
+        ])
+
+        ax.text(
+            0.05, 0.95,
+            "\n".join(report),
+            va="top",
+            fontsize=10,
+            family="monospace"
+        )
+
+        pdf.savefig(fig, bbox_inches="tight")
+        plt.close(fig)
+
+    output.seek(0)
+    return output.getvalue()
+
+
+if uploaded_file is not None:
+
+    try:
+        df = pd.read_csv(uploaded_file)
+
+        required = {"position", "signal"}
+
+        if not required.issubset(df.columns):
+            st.error(
+                "CSV must contain position and signal columns."
+            )
+            st.stop()
+
+        group_col = next(
+            (c for c in [
+                "condition", "group",
+                "sample_type", "genotype"
+            ] if c in df.columns),
+            None
+        )
+
+        if group_col:
+            groups = list(df[group_col].dropna().unique())
+        else:
+            groups = ["WT"]
+
+        results = []
+
+        for group in groups:
+            subset = (
+                df[df[group_col] == group]
+                if group_col else df
+            )
+
+            result = analyze_signal(
+                subset, str(group)
+            )
+
+            results.append(result)
+
+        st.success("Analysis completed successfully.")
+
+        st.header("Signal comparison")
+
+        fig, ax = plt.subplots(figsize=(12, 5))
+
+        for result in results:
+            ax.plot(
+                result["x"],
+                result["signal"],
+                label=result["group"]
+            )
+
+            ax.scatter(
+                result["x"][result["peaks"]],
+                result["signal"][result["peaks"]]
+            )
+
+        ax.set_xlabel("Position")
+        ax.set_ylabel("Corrected intensity")
+        ax.legend()
+        ax.grid(alpha=0.2)
+
+        st.pyplot(fig)
+        plt.close(fig)
+
+        st.header("Peak analysis")
+
+        for result in results:
+            st.subheader(result["group"])
+
+            col1, col2 = st.columns(2)
+
+            col1.metric(
+                "Candidate peaks",
+                result["count"]
+            )
+
+            col2.metric(
+                "Maximum intensity",
+                f"{result['maximum']:.3f}"
+            )
+
+            st.dataframe(
+                result["table"],
+                use_container_width=True
+            )
+
+            csv = result["table"].to_csv(
+                index=False
+            ).encode("utf-8")
+
+            st.download_button(
+                f"Download {result['group']} CSV",
+                csv,
+                file_name=f"{result['group']}_peaks.csv",
+                mime="text/csv"
+            )
+
+        st.header("Research report")
+
+        pdf_data = create_pdf(results, threshold)
+
+        st.download_button(
+            "📄 Download Research Report PDF",
+            pdf_data,
+            file_name="SPLICE_LENS_Report.pdf",
+            mime="application/pdf"
+        )
+
+    except Exception as error:
+        st.error(f"Analysis error: {error}")
+
 else:
-    st.write("No candidate peaks were detected under the current settings. This may reflect the threshold, signal quality, or the underlying sample.")
+    st.markdown("""
+    ### Getting started
 
-st.header("5. Export research report")
-summary = [
-    "# SPLICE-LENS exploratory analysis report",
-    f"- Generated: {datetime.now().isoformat(timespec='minutes')}",
-    f"- Project: {project}",
-    f"- Comparison type: {sample_group}",
-    f"- Input points: {len(raw)}",
-    f"- Detected candidate peaks: {len(peaks)}",
-    f"- Threshold: {threshold_pct}% of corrected maximum",
-    "",
-    "## Interpretation and limitations",
-    "This report describes computational features extracted from an uploaded signal. Peak detection does not identify splice isoforms without validated biological reference data.",
-    "This prototype is not a clinical diagnostic tool and must not be used for patient-care decisions.",
-    "",
-    "## Peak table",
-    peak_table.to_markdown(index=False) if len(peak_table) else "No peaks detected."
-]
-report = "\n".join(summary)
-st.download_button("Download analysis report (.md)", report, file_name="splice_lens_report.md", mime="text/markdown")
+    1. Upload your experimental CSV file.
+    2. Select analysis parameters.
+    3. Compare WT and Variant signals.
+    4. Review candidate peak tables.
+    5. Export your research report as PDF.
 
-csv_out = peak_table.to_csv(index=False).encode("utf-8")
-st.download_button("Download detected features (.csv)", csv_out, file_name="splice_lens_peaks.csv", mime="text/csv")
+    **CSV format:**
 
-st.divider()
-st.caption("SPLICE-LENS MVP | Prototype for research workflow development. Validate every analytical setting against reference measurements before scientific use.")
+    | position | signal | condition |
+    |---|---|---|
+    | 0 | 12.4 | WT |
+    | 1 | 13.1 | WT |
+    | 0 | 10.2 | Variant |
+    | 1 | 11.5 | Variant |
+    """)
