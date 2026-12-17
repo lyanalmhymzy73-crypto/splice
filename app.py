@@ -1,115 +1,198 @@
-import streamlit as st 
+from pathlib import Path
+
+code = r'''import streamlit as st
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 from scipy.signal import find_peaks, savgol_filter
+from matplotlib.backends.backend_pdf import PdfPages
 from io import BytesIO
 from datetime import datetime
 
+# ---------------------------------------------------------
+# SPLICE_LENS | Premium Dark Research Interface
+# ---------------------------------------------------------
 st.set_page_config(
-    page_title="SPLICE-LENS",
+    page_title="SPLICE_LENS | RNA Splicing Analytics",
     page_icon="🧬",
-    layout="wide"
+    layout="wide",
+    initial_sidebar_state="expanded"
 )
 
-st.title("🧬 SPLICE-LENS")
-st.subheader("Advanced Splicing Signal Analysis Platform")
+# ---------- Visual theme ----------
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 
-st.info(
-    "Research prototype for exploratory signal analysis. "
-    "Candidate peaks do not establish splice isoform identity."
-)
+:root {
+    --bg: #061426;
+    --panel: #0D2038;
+    --panel2: #102943;
+    --line: rgba(112, 170, 205, .20);
+    --teal: #16D6C2;
+    --blue: #39A9FF;
+    --purple: #A879FF;
+    --text: #ECF6FF;
+    --muted: #9BB3C9;
+}
+html, body, [class*="css"] { font-family: 'Inter', sans-serif; }
+.stApp {
+    background:
+      radial-gradient(circle at 78% 4%, rgba(24, 125, 190, .16), transparent 28%),
+      radial-gradient(circle at 10% 30%, rgba(14, 190, 180, .08), transparent 25%),
+      linear-gradient(135deg, #04101F 0%, #071A2E 55%, #061426 100%);
+    color: var(--text);
+}
+[data-testid="stHeader"] { background: rgba(4, 16, 31, .75); }
+[data-testid="stSidebar"] {
+    background: linear-gradient(180deg, #071629 0%, #0A2037 100%);
+    border-right: 1px solid var(--line);
+}
+[data-testid="stSidebar"] * { color: var(--text); }
+.block-container { padding-top: 1.7rem; padding-bottom: 3rem; max-width: 1500px; }
+h1, h2, h3 { color: var(--text) !important; letter-spacing: -.03em; }
+p, label, .stMarkdown { color: #D6E6F3; }
+small, .muted { color: var(--muted) !important; }
+div[data-testid="stMetric"] {
+    background: linear-gradient(145deg, rgba(18, 48, 75, .96), rgba(8, 27, 47, .96));
+    border: 1px solid var(--line);
+    border-radius: 17px;
+    padding: 17px 18px;
+    box-shadow: 0 10px 28px rgba(0,0,0,.16);
+}
+div[data-testid="stMetricLabel"] { color: #A9C1D5 !important; }
+div[data-testid="stMetricValue"] { color: #F4FBFF !important; }
+.stButton > button, .stDownloadButton > button {
+    border: 1px solid rgba(22,214,194,.55);
+    border-radius: 11px;
+    background: linear-gradient(100deg, #0C9F9D, #087CB8);
+    color: white;
+    font-weight: 700;
+    min-height: 2.7rem;
+    box-shadow: 0 5px 18px rgba(0, 190, 190, .14);
+}
+.stButton > button:hover, .stDownloadButton > button:hover {
+    border-color: #65F6E7;
+    color: white;
+    background: linear-gradient(100deg, #11BDB4, #168ED0);
+}
+.stTextInput input, .stNumberInput input, .stSelectbox div[data-baseweb="select"],
+.stFileUploader section {
+    background: #0B2138 !important;
+    color: var(--text) !important;
+    border-color: var(--line) !important;
+}
+.stTabs [data-baseweb="tab-list"] { gap: 8px; }
+.stTabs [data-baseweb="tab"] {
+    background: #0B2036;
+    border: 1px solid var(--line);
+    border-radius: 10px 10px 0 0;
+    color: #C8D9E8;
+    padding: 9px 16px;
+}
+.stTabs [aria-selected="true"] {
+    background: #10364A !important;
+    color: #4CE8D8 !important;
+    border-bottom: 2px solid var(--teal) !important;
+}
+div[data-testid="stDataFrame"] {
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+}
+hr { border-color: var(--line); }
+.hero {
+    padding: 28px 30px;
+    border-radius: 22px;
+    border: 1px solid rgba(67, 190, 218, .28);
+    background:
+      radial-gradient(circle at 80% 20%, rgba(35, 163, 225, .24), transparent 28%),
+      linear-gradient(110deg, rgba(10, 37, 61, .98), rgba(8, 24, 45, .92));
+    box-shadow: 0 18px 50px rgba(0,0,0,.22);
+    margin-bottom: 22px;
+}
+.eyebrow {
+    color: #49E4D6; font-size: .78rem; font-weight: 800;
+    letter-spacing: .18em; text-transform: uppercase;
+}
+.hero-title {
+    color: #F3FAFF; font-size: clamp(2.1rem, 4vw, 3.4rem);
+    font-weight: 800; letter-spacing: -.055em; margin: 8px 0 4px;
+}
+.hero-title span { color: #19D6C5; }
+.hero-sub { color: #B9D0E2; font-size: 1.05rem; }
+.panel {
+    background: linear-gradient(145deg, rgba(15, 40, 65, .95), rgba(8, 26, 46, .96));
+    border: 1px solid var(--line);
+    border-radius: 17px;
+    padding: 18px 20px;
+    min-height: 112px;
+}
+.panel-title { color: #F1F8FF; font-weight: 700; margin-bottom: 6px; }
+.panel-copy { color: #AFC4D6; font-size: .9rem; }
+.pill {
+    display:inline-block; padding:5px 10px; border-radius:30px;
+    color:#5CEBDD; background:rgba(22,214,194,.10);
+    border:1px solid rgba(22,214,194,.25); font-size:.75rem; font-weight:700;
+}
+.brand { font-size: 1.25rem; font-weight: 800; letter-spacing: -.04em; }
+.brand span { color: #18D6C5; }
+[data-testid="stAlert"] { border-radius: 12px; }
+</style>
+""", unsafe_allow_html=True)
 
-# Sidebar
-st.sidebar.header("Analysis settings")
+# ---------- Helpers ----------
+def style_axis(ax):
+    ax.set_facecolor("#0C2036")
+    ax.tick_params(colors="#B8CCDD", labelsize=9)
+    ax.xaxis.label.set_color("#B8CCDD")
+    ax.yaxis.label.set_color("#B8CCDD")
+    ax.title.set_color("#F0F7FC")
+    for spine in ax.spines.values():
+        spine.set_color("#29445D")
+    ax.grid(color="#29445D", alpha=.48, linewidth=.7)
 
-threshold = st.sidebar.slider(
-    "Peak threshold (%)",
-    1, 100, 20
-)
-
-smooth = st.sidebar.checkbox(
-    "Apply Savitzky-Golay smoothing",
-    value=True
-)
-
-baseline = st.sidebar.checkbox(
-    "Apply baseline correction",
-    value=True
-)
-
-min_distance = st.sidebar.slider(
-    "Minimum peak distance",
-    1, 100, 10
-)
-
-uploaded_file = st.file_uploader(
-    "Upload CSV data",
-    type=["csv"]
-)
-
-def analyze_signal(data, group_name):
+def analyze_signal(data, group_name, threshold, smooth, baseline, min_distance):
     data = data.copy()
-
-    data["position"] = pd.to_numeric(
-        data["position"], errors="coerce"
-    )
-    data["signal"] = pd.to_numeric(
-        data["signal"], errors="coerce"
-    )
-
-    data = data.dropna(
-        subset=["position", "signal"]
-    )
-
-    data = data.groupby(
-        "position", as_index=False
-    )["signal"].mean()
-
+    data["position"] = pd.to_numeric(data["position"], errors="coerce")
+    data["signal"] = pd.to_numeric(data["signal"], errors="coerce")
+    data = data.dropna(subset=["position", "signal"])
+    data = data.groupby("position", as_index=False)["signal"].mean()
     data = data.sort_values("position")
 
     x = data["position"].to_numpy()
-    y = data["signal"].to_numpy()
+    y = data["signal"].to_numpy(dtype=float)
 
     if len(y) < 3:
-        raise ValueError(
-            f"{group_name}: insufficient data points."
-        )
+        raise ValueError(f"{group_name}: insufficient data points (minimum 3).")
 
     if baseline and len(y) >= 5:
         window = min(101, len(y))
         if window % 2 == 0:
             window -= 1
-
         corrected = y - pd.Series(y).rolling(
-            window, center=True,
-            min_periods=1
+            window, center=True, min_periods=1
         ).quantile(0.10).to_numpy()
-
         corrected = np.maximum(corrected, 0)
     else:
-        corrected = y - np.min(y)
-        corrected = np.maximum(corrected, 0)
+        corrected = np.maximum(y - np.min(y), 0)
 
     if smooth and len(y) >= 5:
         window = min(11, len(y))
         if window % 2 == 0:
             window -= 1
-
-        signal = savgol_filter(
-            corrected, window, 2
-        )
+        # Savitzky-Golay polynomial order must be smaller than window length.
+        polyorder = min(2, window - 1)
+        signal = savgol_filter(corrected, window, polyorder)
         signal = np.maximum(signal, 0)
     else:
         signal = corrected
 
-    max_value = float(np.max(signal))
-
+    max_value = float(np.max(signal)) if len(signal) else 0.0
     if max_value <= 0:
         peaks = np.array([], dtype=int)
-        properties = {}
     else:
-        peaks, properties = find_peaks(
+        peaks, _ = find_peaks(
             signal,
             height=max_value * threshold / 100,
             distance=min_distance,
@@ -120,227 +203,314 @@ def analyze_signal(data, group_name):
         "Position": x[peaks],
         "Corrected intensity": signal[peaks],
         "Relative intensity (%)": (
-            signal[peaks] / max_value * 100
-        ) if max_value > 0 else []
+            signal[peaks] / max_value * 100 if max_value > 0 else []
+        )
     })
 
     return {
-        "group": group_name,
-        "x": x,
-        "raw": y,
-        "signal": signal,
-        "peaks": peaks,
-        "table": peak_table,
-        "count": len(peaks),
-        "maximum": max_value
+        "group": str(group_name), "x": x, "raw": y,
+        "signal": signal, "peaks": peaks, "table": peak_table,
+        "count": len(peaks), "maximum": max_value,
+        "input_points": len(x)
     }
 
+def make_comparison_figure(results):
+    fig, ax = plt.subplots(figsize=(12, 4.8))
+    fig.patch.set_facecolor("#08182A")
+    palette = ["#19D6C5", "#48A9FF", "#A879FF", "#F4B860"]
+    for i, result in enumerate(results):
+        color = palette[i % len(palette)]
+        ax.plot(result["x"], result["signal"], color=color, linewidth=2.2,
+                label=result["group"])
+        if len(result["peaks"]):
+            ax.scatter(result["x"][result["peaks"]],
+                       result["signal"][result["peaks"]],
+                       color=color, edgecolor="#F3FAFF", linewidth=.5,
+                       s=48, zorder=4)
+    ax.set_title("Splicing Signal Profile", loc="left", fontsize=14, pad=14)
+    ax.set_xlabel("Position")
+    ax.set_ylabel("Corrected intensity")
+    style_axis(ax)
+    ax.legend(facecolor="#102943", edgecolor="#29445D",
+              labelcolor="#EAF5FF")
+    fig.tight_layout()
+    return fig
 
-def create_pdf(results, threshold):
-    from matplotlib.backends.backend_pdf import PdfPages
-
+def create_pdf(results, threshold, smooth, baseline, min_distance):
     output = BytesIO()
-
     with PdfPages(output) as pdf:
-        fig, ax = plt.subplots(figsize=(10, 5))
-
-        for result in results:
-            ax.plot(
-                result["x"],
-                result["signal"],
-                label=result["group"]
-            )
-
-            ax.scatter(
-                result["x"][result["peaks"]],
-                result["signal"][result["peaks"]]
-            )
-
-        ax.set_title("SPLICE-LENS Signal Comparison")
-        ax.set_xlabel("Position")
-        ax.set_ylabel("Corrected intensity")
-        ax.legend()
-        ax.grid(alpha=0.2)
-
-        pdf.savefig(fig, bbox_inches="tight")
+        fig = make_comparison_figure(results)
+        pdf.savefig(fig, bbox_inches="tight", facecolor=fig.get_facecolor())
         plt.close(fig)
 
-        fig, ax = plt.subplots(figsize=(10, 5))
+        fig, ax = plt.subplots(figsize=(10, 6))
+        fig.patch.set_facecolor("white")
         ax.axis("off")
-
         report = [
-            "SPLICE-LENS RESEARCH REPORT",
+            "SPLICE_LENS | RESEARCH REPORT",
             "",
-            f"Generated: {datetime.now().isoformat()}",
-            f"Threshold: {threshold}%",
+            f"Generated: {datetime.now().isoformat(timespec='seconds')}",
+            f"Peak threshold: {threshold}%",
+            f"Smoothing: {'Enabled' if smooth else 'Disabled'}",
+            f"Baseline correction: {'Enabled' if baseline else 'Disabled'}",
+            f"Minimum peak distance: {min_distance}",
             "",
-            "Peak summary:"
+            "CANDIDATE PEAK SUMMARY"
         ]
-
         for result in results:
             report.extend([
                 "",
                 f"Group: {result['group']}",
-                f"Input points: {len(result['x'])}",
+                f"Input points: {result['input_points']}",
                 f"Candidate peaks: {result['count']}",
-                f"Maximum intensity: {result['maximum']:.3f}"
+                f"Maximum corrected intensity: {result['maximum']:.4f}"
             ])
-
         report.extend([
-            "",
-            "Interpretation and limitations:",
+            "", "INTERPRETATION AND LIMITATIONS",
             "Peak detection identifies signal features only.",
-            "It does not establish splice isoform identity.",
-            "Validated reference data and experimental",
-            "evidence are required for biological conclusions.",
-            "",
-            "This prototype is not a clinical diagnostic tool."
+            "It does not establish splice isoform identity or biological effect.",
+            "Interpretation requires suitable reference data and experimental evidence.",
+            "This research prototype is not a clinical diagnostic tool."
         ])
-
-        ax.text(
-            0.05, 0.95,
-            "\n".join(report),
-            va="top",
-            fontsize=10,
-            family="monospace"
-        )
-
+        ax.text(.05, .95, "\n".join(report), va="top", ha="left",
+                fontsize=10, family="monospace", color="#14283B")
         pdf.savefig(fig, bbox_inches="tight")
         plt.close(fig)
-
     output.seek(0)
     return output.getvalue()
 
+def section_header(kicker, title, subtitle=None):
+    st.markdown(f"""
+    <div style="margin: 8px 0 20px">
+      <div class="eyebrow">{kicker}</div>
+      <h1 style="margin:4px 0 2px">{title}</h1>
+      {f'<div class="hero-sub">{subtitle}</div>' if subtitle else ''}
+    </div>
+    """, unsafe_allow_html=True)
 
-if uploaded_file is not None:
+# ---------- Sidebar ----------
+with st.sidebar:
+    st.markdown("""
+    <div style="text-align:center;padding:12px 0 22px">
+      <div style="font-size:2.8rem;filter:drop-shadow(0 0 12px #12D9D0)">🧬</div>
+      <div class="brand">SPLICE<span>_LENS</span></div>
+      <div style="font-size:.76rem;color:#91AFC7;margin-top:4px">RNA SPLICING ANALYTICS</div>
+    </div>
+    """, unsafe_allow_html=True)
+    st.markdown('<div class="eyebrow">WORKSPACE</div>', unsafe_allow_html=True)
+    page = st.radio(
+        "Navigation",
+        ["Dashboard", "Analyze Data", "Comparison", "Research Reports", "About"],
+        label_visibility="collapsed"
+    )
+    st.markdown("---")
+    st.markdown('<div class="eyebrow">ANALYSIS PARAMETERS</div>', unsafe_allow_html=True)
+    threshold = st.slider("Peak threshold (%)", 1, 100, 20)
+    smooth = st.toggle("Savitzky-Golay smoothing", value=True)
+    baseline = st.toggle("Baseline correction", value=True)
+    min_distance = st.slider("Minimum peak distance", 1, 100, 10)
+    st.markdown("---")
+    st.caption("Research prototype • Exploratory signal analysis")
 
-    try:
-        df = pd.read_csv(uploaded_file)
+# ---------- Header ----------
+top_left, top_right = st.columns([5, 1])
+with top_left:
+    st.markdown(
+        '<div style="color:#9BB3C9;font-size:.82rem;letter-spacing:.08em">'
+        'RESEARCH WORKSPACE&nbsp; / &nbsp;RNA SPLICING</div>',
+        unsafe_allow_html=True
+    )
+with top_right:
+    st.markdown('<div style="text-align:right"><span class="pill">● SYSTEM READY</span></div>',
+                unsafe_allow_html=True)
 
-        required = {"position", "signal"}
+# ---------- Dashboard ----------
+if page == "Dashboard":
+    st.markdown("""
+    <div class="hero">
+      <div class="eyebrow">ADVANCED RNA SPLICING ANALYTICS</div>
+      <div class="hero-title">SPLICE<span>_LENS</span></div>
+      <div class="hero-sub">Explore signal patterns. Compare conditions. Generate research-ready summaries.</div>
+      <div style="margin-top:16px;color:#9FBBD0;font-size:.92rem">
+        A focused workspace for exploratory splicing-signal analysis.
+      </div>
+    </div>
+    """, unsafe_allow_html=True)
 
-        if not required.issubset(df.columns):
-            st.error(
-                "CSV must contain position and signal columns."
-            )
-            st.stop()
+    st.markdown("### Workspace overview")
+    a, b, c = st.columns(3)
+    a.metric("Analysis mode", "Signal profiling")
+    b.metric("Input format", "CSV")
+    c.metric("Supported groups", "WT / Variant*")
+    st.caption("*Group labels are read from the uploaded CSV. The platform does not assume biological identity beyond those labels.")
 
-        group_col = next(
-            (c for c in [
-                "condition", "group",
-                "sample_type", "genotype"
-            ] if c in df.columns),
-            None
-        )
+    st.markdown("### Quick actions")
+    q1, q2, q3 = st.columns(3)
+    with q1:
+        st.markdown('<div class="panel"><div class="panel-title">⬆ Upload data</div><div class="panel-copy">Import a CSV containing position and signal columns.</div></div>', unsafe_allow_html=True)
+        if st.button("Open Analyze Data", key="go_analyze", use_container_width=True):
+            st.session_state["nav_target"] = "Analyze Data"
+            st.rerun()
+    with q2:
+        st.markdown('<div class="panel"><div class="panel-title">⚖ Compare conditions</div><div class="panel-copy">Review signal profiles and candidate peak summaries.</div></div>', unsafe_allow_html=True)
+        if st.button("Open Comparison", key="go_compare", use_container_width=True):
+            st.session_state["nav_target"] = "Comparison"
+            st.rerun()
+    with q3:
+        st.markdown('<div class="panel"><div class="panel-title">▤ Research report</div><div class="panel-copy">Export analysis settings, plots, and peak summaries.</div></div>', unsafe_allow_html=True)
+        if st.button("Open Reports", key="go_reports", use_container_width=True):
+            st.session_state["nav_target"] = "Research Reports"
+            st.rerun()
 
-        if group_col:
-            groups = list(df[group_col].dropna().unique())
-        else:
-            groups = ["WT"]
+    st.info("To begin, open **Analyze Data** and upload your CSV file. No results or performance metrics are fabricated on this dashboard.")
 
-        results = []
+# ---------- Analyze Data ----------
+elif page == "Analyze Data":
+    section_header("DATA INPUT", "Analyze your splicing signals",
+                   "Upload a CSV file and configure the exploratory peak-detection workflow.")
+    uploaded_file = st.file_uploader("Upload experimental CSV", type=["csv"],
+                                     help="Required columns: position, signal. Optional group column: condition, group, sample_type, or genotype.")
+    if uploaded_file is not None:
+        try:
+            df = pd.read_csv(uploaded_file)
+            required = {"position", "signal"}
+            if not required.issubset(df.columns):
+                st.error("CSV must contain columns named position and signal.")
+                st.stop()
 
-        for group in groups:
-            subset = (
-                df[df[group_col] == group]
-                if group_col else df
-            )
+            group_col = next((c for c in ["condition", "group", "sample_type", "genotype"]
+                              if c in df.columns), None)
+            groups = list(df[group_col].dropna().unique()) if group_col else ["WT"]
 
-            result = analyze_signal(
-                subset, str(group)
-            )
+            st.markdown("#### Data preview")
+            st.dataframe(df.head(10), use_container_width=True, hide_index=True)
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Rows imported", f"{len(df):,}")
+            m2.metric("Groups detected", len(groups))
+            m3.metric("Grouping column", group_col if group_col else "Not provided")
 
-            results.append(result)
+            if st.button("Run signal analysis", type="primary", use_container_width=True):
+                results = []
+                for group in groups:
+                    subset = df[df[group_col] == group] if group_col else df
+                    results.append(analyze_signal(
+                        subset, str(group), threshold, smooth, baseline, min_distance
+                    ))
+                st.session_state["splice_results"] = results
+                st.session_state["splice_settings"] = {
+                    "threshold": threshold, "smooth": smooth,
+                    "baseline": baseline, "min_distance": min_distance
+                }
+                st.session_state["splice_filename"] = uploaded_file.name
+                st.success("Analysis completed. Open Comparison or Research Reports to review the output.")
+        except Exception as error:
+            st.error(f"Could not process this CSV: {error}")
+    else:
+        st.markdown("""
+        <div class="panel">
+          <div class="panel-title">Expected CSV structure</div>
+          <div class="panel-copy">Use one row per position and signal measurement. An optional group column can identify conditions such as WT and Variant.</div>
+        </div>
+        """, unsafe_allow_html=True)
+        st.code("position,signal,condition\n0,12.4,WT\n1,13.1,WT\n0,10.2,Variant\n1,11.5,Variant", language="csv")
 
-        st.success("Analysis completed successfully.")
-
-        st.header("Signal comparison")
-
-        fig, ax = plt.subplots(figsize=(12, 5))
-
-        for result in results:
-            ax.plot(
-                result["x"],
-                result["signal"],
-                label=result["group"]
-            )
-
-            ax.scatter(
-                result["x"][result["peaks"]],
-                result["signal"][result["peaks"]]
-            )
-
-        ax.set_xlabel("Position")
-        ax.set_ylabel("Corrected intensity")
-        ax.legend()
-        ax.grid(alpha=0.2)
-
-        st.pyplot(fig)
+# ---------- Comparison ----------
+elif page == "Comparison":
+    section_header("RESULTS EXPLORER", "Signal comparison",
+                   "Compare processed signal profiles and inspect candidate peaks.")
+    results = st.session_state.get("splice_results")
+    if not results:
+        st.warning("No analysis results yet. Upload a CSV and run the analysis first.")
+    else:
+        st.caption(f"Source file: {st.session_state.get('splice_filename', 'Uploaded CSV')}")
+        fig = make_comparison_figure(results)
+        st.pyplot(fig, use_container_width=True)
         plt.close(fig)
 
-        st.header("Peak analysis")
+        st.markdown("### Group summaries")
+        cols = st.columns(min(len(results), 4))
+        for i, result in enumerate(results):
+            with cols[i % len(cols)]:
+                st.metric(f"{result['group']} · candidate peaks", result["count"])
+                st.caption(f"Maximum corrected intensity: {result['maximum']:.3f}")
 
+        st.markdown("### Candidate peak tables")
         for result in results:
-            st.subheader(result["group"])
+            with st.expander(f"{result['group']} — {result['count']} candidate peaks", expanded=True):
+                if result["table"].empty:
+                    st.info("No candidate peaks met the current detection settings.")
+                else:
+                    st.dataframe(result["table"], use_container_width=True, hide_index=True)
+                    st.download_button(
+                        f"Download {result['group']} peak table",
+                        result["table"].to_csv(index=False).encode("utf-8"),
+                        file_name=f"{result['group']}_candidate_peaks.csv",
+                        mime="text/csv",
+                        key=f"download_{i}_{result['group']}"
+                    )
 
-            col1, col2 = st.columns(2)
+        st.warning("Candidate peaks are signal features only. They do not identify splice isoforms or prove a biological effect.")
 
-            col1.metric(
-                "Candidate peaks",
-                result["count"]
-            )
-
-            col2.metric(
-                "Maximum intensity",
-                f"{result['maximum']:.3f}"
-            )
-
-            st.dataframe(
-                result["table"],
-                use_container_width=True
-            )
-
-            csv = result["table"].to_csv(
-                index=False
-            ).encode("utf-8")
-
-            st.download_button(
-                f"Download {result['group']} CSV",
-                csv,
-                file_name=f"{result['group']}_peaks.csv",
-                mime="text/csv"
-            )
-
-        st.header("Research report")
-
-        pdf_data = create_pdf(results, threshold)
-
+# ---------- Reports ----------
+elif page == "Research Reports":
+    section_header("EXPORT CENTER", "Research reports",
+                   "Generate a reproducible summary of the current exploratory analysis.")
+    results = st.session_state.get("splice_results")
+    if not results:
+        st.warning("Run an analysis before generating a report.")
+    else:
+        settings = st.session_state.get("splice_settings", {})
+        st.markdown("#### Report contents")
+        st.markdown("- Signal comparison plot\n- Candidate peak counts and maximum corrected intensities\n- Analysis parameters and generation timestamp\n- Interpretation limitations")
+        st.markdown("#### Analysis settings")
+        s1, s2, s3, s4 = st.columns(4)
+        s1.metric("Threshold", f"{settings.get('threshold', threshold)}%")
+        s2.metric("Smoothing", "On" if settings.get("smooth", smooth) else "Off")
+        s3.metric("Baseline correction", "On" if settings.get("baseline", baseline) else "Off")
+        s4.metric("Minimum distance", settings.get("min_distance", min_distance))
+        pdf_data = create_pdf(
+            results,
+            settings.get("threshold", threshold),
+            settings.get("smooth", smooth),
+            settings.get("baseline", baseline),
+            settings.get("min_distance", min_distance)
+        )
         st.download_button(
-            "📄 Download Research Report PDF",
+            "Download research report (PDF)",
             pdf_data,
-            file_name="SPLICE_LENS_Report.pdf",
-            mime="application/pdf"
+            file_name="SPLICE_LENS_Research_Report.pdf",
+            mime="application/pdf",
+            use_container_width=True
         )
 
-    except Exception as error:
-        st.error(f"Analysis error: {error}")
-
-else:
+# ---------- About ----------
+elif page == "About":
+    section_header("ABOUT THE PLATFORM", "Built for exploratory splicing research",
+                   "SPLICE_LENS is a research prototype for signal-level exploration.")
     st.markdown("""
-    ### Getting started
+    <div class="panel">
+      <div class="panel-title">What SPLICE_LENS currently does</div>
+      <div class="panel-copy">
+        Imports CSV signal data, groups measurements by an optional condition column,
+        applies optional baseline correction and Savitzky-Golay smoothing, detects
+        candidate peaks, visualizes processed profiles, and exports summary reports.
+      </div>
+    </div>
+    """, unsafe_allow_html=True)
+    st.markdown("### Scientific scope")
+    st.info("Peak detection identifies signal features only. It does not establish splice isoform identity, differential splicing significance, pathogenicity, or clinical meaning. Those conclusions require suitable biological annotations, validated methods, and experimental or reference evidence.")
+    st.markdown("### Required CSV columns")
+    st.code("position, signal\n0, 12.4\n1, 13.1", language="csv")
+    st.caption("Optional grouping columns: condition, group, sample_type, genotype.")
 
-    1. Upload your experimental CSV file.
-    2. Select analysis parameters.
-    3. Compare WT and Variant signals.
-    4. Review candidate peak tables.
-    5. Export your research report as PDF.
-
-    **CSV format:**
-
-    | position | signal | condition |
-    |---|---|---|
-    | 0 | 12.4 | WT |
-    | 1 | 13.1 | WT |
-    | 0 | 10.2 | Variant |
-    | 1 | 11.5 | Variant |
-    """)
+st.markdown("---")
+st.markdown(
+    '<div style="text-align:center;color:#7893AA;font-size:.78rem">'
+    'SPLICE_LENS • RNA SPLICING ANALYTICS • RESEARCH PROTOTYPE'
+    '</div>',
+    unsafe_allow_html=True
+)
+'''
+path = Path("/mnt/data/app.py")
+path.write_text(code, encoding="utf-8")
+print(f"Created {path} ({path.stat().st_size:,} bytes)")
