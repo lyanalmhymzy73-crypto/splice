@@ -1,6 +1,4 @@
-from pathlib import Path
-
-code = r'''import streamlit as st
+import streamlit as st
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
@@ -298,9 +296,12 @@ with st.sidebar:
     </div>
     """, unsafe_allow_html=True)
     st.markdown('<div class="eyebrow">WORKSPACE</div>', unsafe_allow_html=True)
+    pages = ["Dashboard", "Analyze Data", "Comparison", "Research Reports", "About"]
+    requested_page = st.session_state.pop("nav_target", "Dashboard")
     page = st.radio(
         "Navigation",
-        ["Dashboard", "Analyze Data", "Comparison", "Research Reports", "About"],
+        pages,
+        index=pages.index(requested_page) if requested_page in pages else 0,
         label_visibility="collapsed"
     )
     st.markdown("---")
@@ -510,7 +511,3 @@ st.markdown(
     '</div>',
     unsafe_allow_html=True
 )
-'''
-path = Path("/mnt/data/app.py")
-path.write_text(code, encoding="utf-8")
-print(f"Created {path} ({path.stat().st_size:,} bytes)")
