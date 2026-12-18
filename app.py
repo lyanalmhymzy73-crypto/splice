@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
+import re
 from scipy.signal import find_peaks, savgol_filter
 from matplotlib.backends.backend_pdf import PdfPages
 from io import BytesIO
