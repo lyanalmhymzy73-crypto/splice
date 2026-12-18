@@ -415,6 +415,28 @@ def build_signal_interpretation(results, matched_table):
     return summary
 
 
+def pdf_safe_filename(filename):
+    """Return a readable ASCII fallback for PDF fonts without Arabic shaping support."""
+    raw = str(filename or "Uploaded CSV")
+    # Keep common ASCII filename characters; avoid displaying broken glyphs.
+    ascii_name = re.sub(r"[^A-Za-z0-9._() -]+", "_", raw).strip(" ._")
+    return ascii_name if ascii_name else "Non-Latin filename (original CSV)"
+
+def draw_dna_mark(fig, x=0.105, y=0.885, height=0.105):
+    """Draw a small vector DNA helix mark; no emoji or external image required."""
+    t = np.linspace(0, 4 * np.pi, 160)
+    yy = y + (t / (4 * np.pi) - 0.5) * height
+    xx1 = x + 0.022 * np.sin(t)
+    xx2 = x - 0.022 * np.sin(t)
+    fig.add_artist(plt.Line2D(xx1, yy, color="#087F8C", linewidth=2.0,
+                              transform=fig.transFigure, solid_capstyle="round"))
+    fig.add_artist(plt.Line2D(xx2, yy, color="#39A9FF", linewidth=2.0,
+                              transform=fig.transFigure, solid_capstyle="round"))
+    for k in range(0, len(t), 10):
+        fig.add_artist(plt.Line2D([xx1[k], xx2[k]], [yy[k], yy[k]],
+                                  color="#83C9D2", linewidth=0.8, alpha=0.8,
+                                  transform=fig.transFigure))
+
 def create_pdf(results, threshold, smooth, baseline, min_distance,
                match_tolerance=8, source_filename="Uploaded CSV"):
     """
@@ -423,6 +445,7 @@ def create_pdf(results, threshold, smooth, baseline, min_distance,
     """
     output = BytesIO()
     generated_at = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z")
+    report_filename = pdf_safe_filename(source_filename)
 
     matched_table = None
     interpretation = None
@@ -463,18 +486,22 @@ def create_pdf(results, threshold, smooth, baseline, min_distance,
 
         # PAGE 1 — Cover and executive summary.
         fig = plt.figure(figsize=(8.27, 11.69), facecolor="white")
-        fig.text(0.07, 0.91, "🧬", fontsize=36, color=teal)
-        fig.text(0.07, 0.845, "SPLICE_LENS", fontsize=28,
-                 color=navy, weight="bold")
-        fig.text(0.072, 0.807, "RNA SPLICING ANALYTICS",
-                 fontsize=10, color=teal, weight="bold")
-        fig.add_artist(plt.Line2D([0.07, 0.93], [0.775, 0.775],
+        # Premium teal accent rail and custom vector DNA identity mark.
+        fig.add_artist(plt.Rectangle((0, 0), 0.022, 1,
+                                     transform=fig.transFigure,
+                                     color=teal, zorder=0))
+        draw_dna_mark(fig, x=0.105, y=0.895, height=0.085)
+        fig.text(0.16, 0.905, "SPLICE_LENS", fontsize=27,
+                 color=navy, weight="bold", va="center")
+        fig.text(0.162, 0.866, "RNA SPLICING ANALYTICS",
+                 fontsize=9, color=teal, weight="bold", va="center")
+        fig.add_artist(plt.Line2D([0.07, 0.93], [0.825, 0.825],
                                   color=teal, linewidth=2))
         fig.text(0.07, 0.725, "RESEARCH ANALYSIS REPORT",
                  fontsize=17, color=navy, weight="bold")
         fig.text(0.07, 0.685, "Signal comparison and candidate peak assessment",
                  fontsize=10, color=muted)
-        fig.text(0.07, 0.625, f"Input dataset: {source_filename}",
+        fig.text(0.07, 0.625, f"Input dataset: {report_filename}",
                  fontsize=9, color=navy)
         fig.text(0.07, 0.595, f"Generated: {generated_at}",
                  fontsize=9, color=navy)
@@ -542,12 +569,43 @@ def create_pdf(results, threshold, smooth, baseline, min_distance,
         ax_img = fig.add_axes([0.055, 0.36, 0.89, 0.46])
         ax_img.imshow(chart_image)
         ax_img.axis("off")
+        # Data-grounded figure notes: describe visible signal features without assigning splice identity.
+        figure_notes = [
+            "The horizontal axis represents the position coordinate in the uploaded CSV; the vertical axis represents corrected signal intensity. Each curve corresponds to one group, and markers indicate detected candidate local maxima."
+        ]
+        if len(results) == 2:
+            ordered = results
+            if interpretation:
+                ref_label = interpretation["reference_group"]
+                cmp_label = interpretation["comparison_group"]
+                ref_result = next((r for r in results if str(r["group"]) == str(ref_label)), results[0])
+                cmp_result = next((r for r in results if str(r["group"]) == str(cmp_label)), results[1])
+                figure_notes.append(
+                    f"In this analysis, {ref_label} has {ref_result['count']} candidate peaks and "
+                    f"{cmp_label} has {cmp_result['count']}. The position-matching procedure paired "
+                    f"{interpretation['matched_count']} candidate peak(s) within the selected tolerance; "
+                    f"{interpretation['reference_only']} candidate(s) were found only in {ref_label} and "
+                    f"{interpretation['comparison_only']} only in {cmp_label}."
+                )
+                if interpretation["largest_change"] is not None:
+                    largest = interpretation["largest_change"]
+                    if largest["change_pct"] is not None:
+                        figure_notes.append(
+                            f"The largest absolute intensity difference among matched candidates was "
+                            f"{abs(largest['change_pct']):.1f}% at reference position "
+                            f"{largest['reference_position']:.2f} and comparison position "
+                            f"{largest['comparison_position']:.2f} ({largest['direction']} in "
+                            f"{cmp_label} relative to {ref_label})."
+                        )
+        figure_notes.append(
+            "Scientific interpretation: these are descriptive signal-level observations. "
+            "A peak or a position match is not evidence by itself of an exon, splice junction, "
+            "transcript, isoform, or causal biological effect. Biological conclusions require "
+            "appropriate transcript/genome annotation and independent validation."
+        )
         add_explanation(
-            fig, "How to interpret the plot",
-            [
-                "The horizontal axis shows signal position, while the vertical axis shows corrected signal intensity after the selected preprocessing steps. Each colored curve represents one uploaded group.",
-                "Markers identify candidate local maxima detected using the selected threshold, minimum-distance, and prominence settings. Differences in peak height or position describe the signal profiles; they do not by themselves demonstrate a biological splicing change."
-            ],
+            fig, "Figure interpretation and reading guide",
+            figure_notes,
             y=0.29
         )
         add_footer(fig, page_no)
@@ -666,7 +724,7 @@ def create_pdf(results, threshold, smooth, baseline, min_distance,
             "Peak proximity and intensity differences do not establish splice-event identity, biological causation, pathogenicity, or statistical significance. Interpretation requires suitable biological metadata, replicate samples, validated reference methods, and independent experimental evidence.",
             "",
             "Reproducibility",
-            f"Input file: {source_filename}",
+            f"Input file: {report_filename}",
             f"Report generated: {generated_at}",
             "Retain the original input CSV and parameter settings when reproducing this analysis."
         ]
