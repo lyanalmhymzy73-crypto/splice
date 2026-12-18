@@ -551,7 +551,59 @@ def create_pdf(results, threshold, smooth, baseline, min_distance,
         plt.close(fig)
         page_no += 1
 
-        # PAGE 2 — Signal plot with interpretation guide.
+        # PAGE 2 — Contents and report navigation.
+        fig = plt.figure(figsize=(8.27, 11.69), facecolor="white")
+        add_page_title(
+            fig, "REPORT GUIDE", "Contents and analysis overview",
+            "A quick guide to the sections included in this research report."
+        )
+        contents = [
+            ("Executive summary", "1"),
+            ("WT and Variant signal profiles", "3"),
+        ]
+        # Page 2 is this contents page; the signal plot follows on page 3.
+        next_page = 4
+        if matched_table is not None and not matched_table.empty:
+            contents.append(("Candidate peak correspondence", str(next_page)))
+            next_page += 1
+        for result in results:
+            contents.append((f"{result['group']} candidate peak details", str(next_page)))
+            next_page += 1
+        contents.append(("Analysis settings and scientific limitations", str(next_page)))
+
+        y = 0.77
+        for section_name, page_label in contents:
+            fig.text(0.09, y, section_name, fontsize=11, color=navy, va="center")
+            fig.add_artist(plt.Line2D([0.56, 0.87], [y, y],
+                                      color=line, linewidth=0.8, linestyle=(0, (2, 2))))
+            fig.text(0.91, y, page_label, fontsize=11, color=teal,
+                     weight="bold", ha="right", va="center")
+            y -= 0.075
+
+        # Reproducibility snapshot.
+        fig.add_artist(plt.Rectangle((0.08, 0.20), 0.84, 0.19,
+                                     transform=fig.transFigure,
+                                     facecolor=pale, edgecolor=line, linewidth=0.8))
+        fig.text(0.11, 0.35, "ANALYSIS SETTINGS", fontsize=9,
+                 color=teal, weight="bold")
+        fig.text(
+            0.11, 0.305,
+            f"Peak threshold: {threshold}%    |    Smoothing: {'On' if smooth else 'Off'}    |    "
+            f"Baseline correction: {'On' if baseline else 'Off'}",
+            fontsize=8.2, color=navy
+        )
+        fig.text(0.11, 0.265,
+                 f"Minimum peak distance: {min_distance}    |    Matching tolerance: ±{match_tolerance}",
+                 fontsize=8.2, color=navy)
+        fig.text(0.08, 0.12,
+                 "Page numbering refers to this generated report. Sections may vary depending on the uploaded groups.",
+                 fontsize=8, color=muted, wrap=True)
+        add_footer(fig, page_no)
+        pdf.savefig(fig, bbox_inches="tight")
+        plt.close(fig)
+        page_no += 1
+
+        # PAGE 3 — Signal plot with interpretation guide.
         fig = plt.figure(figsize=(11.7, 8.3), facecolor="white")
         add_page_title(
             fig, "01 / Signal visualization", "WT and Variant signal profiles",
