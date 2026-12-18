@@ -417,9 +417,12 @@ def build_signal_interpretation(results, matched_table):
 
 def create_pdf(results, threshold, smooth, baseline, min_distance,
                match_tolerance=8, source_filename="Uploaded CSV"):
-    """Build a reproducible, multi-page PDF report from the current signal analysis."""
+    """
+    Create an illustrated academic-style report with plain-language explanations
+    directly below each figure/table. Interpretation remains signal-level only.
+    """
     output = BytesIO()
-    generated_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    generated_at = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z")
 
     matched_table = None
     interpretation = None
@@ -428,108 +431,187 @@ def create_pdf(results, threshold, smooth, baseline, min_distance,
         if matched_table is not None and not matched_table.empty:
             interpretation = build_signal_interpretation(results, matched_table)
 
+    navy = "#10243A"
+    teal = "#087F8C"
+    muted = "#526579"
+    pale = "#EAF3F7"
+    line = "#D7E2EA"
+
+    def add_page_title(fig, eyebrow, title, subtitle=None):
+        fig.text(0.055, 0.955, eyebrow.upper(), fontsize=8, color=teal,
+                 weight="bold", va="top")
+        fig.text(0.055, 0.918, title, fontsize=19, color=navy,
+                 weight="bold", va="top")
+        if subtitle:
+            fig.text(0.055, 0.875, subtitle, fontsize=9, color=muted, va="top")
+
+    def add_footer(fig, page_no):
+        fig.text(0.055, 0.025, "SPLICE_LENS  |  RESEARCH PROTOTYPE",
+                 fontsize=7, color=muted)
+        fig.text(0.945, 0.025, f"{page_no}",
+                 fontsize=7, color=muted, ha="right")
+
+    def add_explanation(fig, heading, paragraphs, y=0.20):
+        fig.text(0.075, y, heading, fontsize=10, color=teal,
+                 weight="bold", va="top")
+        fig.text(0.075, y - 0.035, "\n\n".join(paragraphs),
+                 fontsize=8.4, color=navy, va="top", linespacing=1.45,
+                 wrap=True)
+
     with PdfPages(output) as pdf:
-        # Page 1: processed signal comparison.
-        fig = make_comparison_figure(results)
-        fig.suptitle("SPLICE_LENS | Signal comparison", fontsize=15, fontweight="bold")
-        pdf.savefig(fig, bbox_inches="tight", facecolor=fig.get_facecolor())
-        plt.close(fig)
+        page_no = 1
 
-        # Page 2: report overview and reproducibility metadata.
-        fig, ax = plt.subplots(figsize=(11.7, 8.3))
-        ax.axis("off")
-        lines = [
-            "SPLICE_LENS | RESEARCH REPORT",
-            "",
-            f"Generated: {generated_at}",
-            f"Input file: {source_filename}",
-            "",
-            "ANALYSIS SETTINGS",
-            f"Peak threshold: {threshold}%",
-            f"Savitzky-Golay smoothing: {'Enabled' if smooth else 'Disabled'}",
-            f"Baseline correction: {'Enabled' if baseline else 'Disabled'}",
-            f"Minimum peak distance: {min_distance}",
-            f"Peak matching tolerance: +/-{match_tolerance} position units",
-            "",
-            "GROUP SUMMARY"
-        ]
+        # PAGE 1 — Cover and executive summary.
+        fig = plt.figure(figsize=(8.27, 11.69), facecolor="white")
+        fig.text(0.07, 0.91, "🧬", fontsize=36, color=teal)
+        fig.text(0.07, 0.845, "SPLICE_LENS", fontsize=28,
+                 color=navy, weight="bold")
+        fig.text(0.072, 0.807, "RNA SPLICING ANALYTICS",
+                 fontsize=10, color=teal, weight="bold")
+        fig.add_artist(plt.Line2D([0.07, 0.93], [0.775, 0.775],
+                                  color=teal, linewidth=2))
+        fig.text(0.07, 0.725, "RESEARCH ANALYSIS REPORT",
+                 fontsize=17, color=navy, weight="bold")
+        fig.text(0.07, 0.685, "Signal comparison and candidate peak assessment",
+                 fontsize=10, color=muted)
+        fig.text(0.07, 0.625, f"Input dataset: {source_filename}",
+                 fontsize=9, color=navy)
+        fig.text(0.07, 0.595, f"Generated: {generated_at}",
+                 fontsize=9, color=navy)
+
+        # Summary cards represented as clean text panels.
+        y = 0.51
+        fig.text(0.07, y, "EXECUTIVE SUMMARY", fontsize=11,
+                 color=teal, weight="bold")
+        summary_lines = []
         for result in results:
-            lines.extend([
-                "",
-                f"Group: {result['group']}",
-                f"Input points after cleaning: {result['input_points']}",
-                f"Candidate peaks: {result['count']}",
-                f"Maximum corrected intensity: {result['maximum']:.4f}"
-            ])
-
-        if interpretation:
-            lines.extend([
-                "",
-                "AUTOMATED SIGNAL INTERPRETATION",
-                f"Position-matched pairs: {interpretation['matched_count']}",
-                f"{interpretation['reference_group']}-only candidates: {interpretation['reference_only']}",
-                f"{interpretation['comparison_group']}-only candidates: {interpretation['comparison_only']}",
-            ])
-            median_change = interpretation["median_intensity_change_pct"]
-            lines.append(
-                "Median intensity change "
-                f"({interpretation['comparison_group']} vs {interpretation['reference_group']}): "
-                + (f"{median_change:+.2f}%" if median_change is not None else "Not available")
+            summary_lines.append(
+                f"{result['group']}: {result['count']} candidate peaks detected "
+                f"from {result['input_points']} cleaned input points; "
+                f"maximum corrected intensity = {result['maximum']:.3f}."
             )
-            largest = interpretation["largest_change"]
-            if largest and largest["change_pct"] is not None:
-                lines.append(
-                    f"Largest absolute matched-peak intensity change: "
-                    f"{abs(largest['change_pct']):.2f}% ({largest['direction']})"
+        if interpretation:
+            summary_lines.extend([
+                f"Position-matched pairs: {interpretation['matched_count']}.",
+                f"{interpretation['reference_group']}-only candidates: "
+                f"{interpretation['reference_only']}; "
+                f"{interpretation['comparison_group']}-only candidates: "
+                f"{interpretation['comparison_only']}."
+            ])
+            median = interpretation["median_intensity_change_pct"]
+            if median is not None:
+                summary_lines.append(
+                    f"Median intensity change ({interpretation['comparison_group']} vs "
+                    f"{interpretation['reference_group']}): {median:+.2f}%."
                 )
+        fig.text(0.07, 0.465, "\n\n".join(summary_lines),
+                 fontsize=9, color=navy, va="top", linespacing=1.5, wrap=True)
 
-        lines.extend([
-            "",
-            "SCIENTIFIC SCOPE AND LIMITATIONS",
-            "This report describes signal-processing outputs and candidate peak features.",
-            "Peak proximity does not establish splice-event or isoform identity.",
-            "Unmatched peaks do not prove biological gain or loss of a splice event.",
-            "Intensity differences depend on preprocessing and selected thresholds.",
-            "Biological conclusions require appropriate transcript/event annotation,",
-            "replicates, controls, validated reference methods, and independent evidence.",
-            "SPLICE_LENS is a research prototype, not a clinical diagnostic tool."
-        ])
-
-        ax.text(0.055, 0.96, "\n".join(lines), va="top", ha="left",
-                fontsize=9.2, family="DejaVu Sans", color="#172B3A",
-                linespacing=1.35, wrap=True)
+        fig.text(0.07, 0.245, "HOW TO READ THIS REPORT", fontsize=10,
+                 color=teal, weight="bold")
+        fig.text(
+            0.07, 0.21,
+            "The report describes processed signal profiles and algorithmically detected "
+            "candidate peaks. Position-based matching is a numerical comparison only; "
+            "it does not identify transcripts, splice junctions, or isoforms.",
+            fontsize=8.5, color=muted, va="top", wrap=True, linespacing=1.5
+        )
+        fig.text(0.07, 0.115, "Research prototype • Not for clinical diagnosis",
+                 fontsize=8, color=muted)
+        add_footer(fig, page_no)
         pdf.savefig(fig, bbox_inches="tight")
         plt.close(fig)
+        page_no += 1
 
-        # Page 3: peak matching table, when two groups are available.
+        # PAGE 2 — Signal plot with interpretation guide.
+        fig = plt.figure(figsize=(11.7, 8.3), facecolor="white")
+        add_page_title(
+            fig, "01 / Signal visualization", "WT and Variant signal profiles",
+            "Processed signal curves and detected candidate peak locations."
+        )
+        chart_fig = make_comparison_figure(results)
+        chart_fig.canvas.draw()
+        # Copy the plot as a high-resolution image into the report page.
+        import io
+        image_buffer = io.BytesIO()
+        chart_fig.savefig(image_buffer, format="png", dpi=180,
+                          bbox_inches="tight", facecolor=chart_fig.get_facecolor())
+        image_buffer.seek(0)
+        chart_image = plt.imread(image_buffer)
+        plt.close(chart_fig)
+        ax_img = fig.add_axes([0.055, 0.36, 0.89, 0.46])
+        ax_img.imshow(chart_image)
+        ax_img.axis("off")
+        add_explanation(
+            fig, "How to interpret the plot",
+            [
+                "The horizontal axis shows signal position, while the vertical axis shows corrected signal intensity after the selected preprocessing steps. Each colored curve represents one uploaded group.",
+                "Markers identify candidate local maxima detected using the selected threshold, minimum-distance, and prominence settings. Differences in peak height or position describe the signal profiles; they do not by themselves demonstrate a biological splicing change."
+            ],
+            y=0.29
+        )
+        add_footer(fig, page_no)
+        pdf.savefig(fig, bbox_inches="tight")
+        plt.close(fig)
+        page_no += 1
+
+        # PAGE 3 — Matching table plus direct explanation.
         if matched_table is not None and not matched_table.empty:
-            display_table = matched_table.copy().replace({np.nan: ""}).round(3)
-            fig, ax = plt.subplots(figsize=(14, max(4.5, 0.55 * (len(display_table) + 2))))
+            fig = plt.figure(figsize=(11.7, 8.3), facecolor="white")
+            add_page_title(
+                fig, "02 / Peak matching", "Candidate peak correspondence",
+                f"One-to-one nearest-position matching with tolerance ±{match_tolerance} position units."
+            )
+            display_table = matched_table.copy().replace({np.nan: "—"}).round(3)
+            ax = fig.add_axes([0.045, 0.47, 0.91, 0.30])
             ax.axis("off")
-            ax.set_title("Peak matching results", fontsize=14, fontweight="bold", pad=18)
             table = ax.table(
                 cellText=display_table.astype(str).values,
                 colLabels=display_table.columns.tolist(),
                 cellLoc="center", colLoc="center", loc="center"
             )
             table.auto_set_font_size(False)
-            table.set_fontsize(7.5)
-            table.scale(1, 1.55)
+            table.set_fontsize(6.8)
+            table.scale(1, 1.65)
+            for (r, c), cell in table.get_celld().items():
+                cell.set_edgecolor(line)
+                if r == 0:
+                    cell.set_facecolor(navy)
+                    cell.get_text().set_color("white")
+                    cell.get_text().set_weight("bold")
+                else:
+                    cell.set_facecolor("#F2F7FA" if r % 2 == 0 else "white")
+                    cell.get_text().set_color(navy)
+
+            ref = interpretation["reference_group"] if interpretation else "Reference"
+            comp = interpretation["comparison_group"] if interpretation else "Comparison"
+            add_explanation(
+                fig, "How to read the matching table",
+                [
+                    "'Matched by position' means that two detected peaks were paired because their positions were within the chosen tolerance. 'WT only' or 'Variant only' means no partner peak was found within that tolerance; it does not prove that a splice event was gained or lost.",
+                    f"'Position difference' is the {comp} position minus the {ref} position. 'Intensity difference' is the {comp} corrected intensity minus the {ref} corrected intensity. 'Intensity change (%)' expresses that difference relative to the {ref} intensity. These are descriptive signal metrics, not statistical significance tests."
+                ],
+                y=0.39
+            )
+            add_footer(fig, page_no)
             pdf.savefig(fig, bbox_inches="tight")
             plt.close(fig)
+            page_no += 1
 
-        # Candidate peak table pages, one per group.
+        # One page per group: candidate table plus column definitions.
         for result in results:
-            peak_table = result["table"].copy().round(4)
-            fig, ax = plt.subplots(figsize=(10.5, max(4.0, 0.45 * (len(peak_table) + 3))))
-            ax.axis("off")
-            ax.set_title(
-                f"{result['group']} | Candidate peak table ({result['count']} peaks)",
-                fontsize=13, fontweight="bold", pad=16
+            fig = plt.figure(figsize=(8.27, 11.69), facecolor="white")
+            add_page_title(
+                fig, "03 / Candidate peak details",
+                f"{result['group']} candidate peak table",
+                f"{result['count']} candidate peaks detected in this group."
             )
+            peak_table = result["table"].copy().round(4)
+            ax = fig.add_axes([0.08, 0.58, 0.84, 0.19])
+            ax.axis("off")
             if peak_table.empty:
-                ax.text(0.05, 0.6, "No candidate peaks met the selected detection settings.",
-                        fontsize=10)
+                ax.text(0.02, 0.5, "No candidate peaks met the selected detection settings.",
+                        color=muted, fontsize=10)
             else:
                 table = ax.table(
                     cellText=peak_table.astype(str).values,
@@ -538,9 +620,61 @@ def create_pdf(results, threshold, smooth, baseline, min_distance,
                 )
                 table.auto_set_font_size(False)
                 table.set_fontsize(9)
-                table.scale(1, 1.5)
+                table.scale(1, 1.8)
+                for (r, c), cell in table.get_celld().items():
+                    cell.set_edgecolor(line)
+                    if r == 0:
+                        cell.set_facecolor(navy)
+                        cell.get_text().set_color("white")
+                        cell.get_text().set_weight("bold")
+                    else:
+                        cell.set_facecolor("#F2F7FA" if r % 2 == 0 else "white")
+                        cell.get_text().set_color(navy)
+
+            add_explanation(
+                fig, "How to read the candidate peak table",
+                [
+                    "'Position' identifies the location of the detected local maximum along the uploaded signal axis. It is only a coordinate in the input data unless the dataset provides a validated biological mapping.",
+                    "'Corrected intensity' is the signal value after the selected baseline correction and smoothing steps. 'Relative intensity (%)' expresses each peak relative to the largest corrected peak in the same group; the highest peak is therefore 100%.",
+                    "A candidate peak is an algorithmic signal feature. It should not be interpreted as an exon, splice junction, transcript, or isoform without appropriate annotation and independent validation."
+                ],
+                y=0.48
+            )
+            add_footer(fig, page_no)
             pdf.savefig(fig, bbox_inches="tight")
             plt.close(fig)
+            page_no += 1
+
+        # Final page — methods and limitations.
+        fig = plt.figure(figsize=(8.27, 11.69), facecolor="white")
+        add_page_title(
+            fig, "04 / Methods and transparency", "Analysis settings and scientific limitations",
+            "Parameters used to generate the outputs in this report."
+        )
+        method_lines = [
+            f"Peak threshold: {threshold}%",
+            f"Savitzky-Golay smoothing: {'Enabled' if smooth else 'Disabled'}",
+            f"Baseline correction: {'Enabled' if baseline else 'Disabled'}",
+            f"Minimum peak distance: {min_distance} input position units",
+            f"Peak matching tolerance: ±{match_tolerance} input position units",
+            "",
+            "Processing overview",
+            "Input position and signal values are converted to numeric values; invalid rows are removed; duplicate positions are averaged; and data are sorted by position. Optional baseline correction and smoothing are applied before local-peak detection.",
+            "",
+            "Scientific limitations",
+            "The outputs are exploratory signal-processing summaries. No transcript annotation, splice-junction identification, differential-expression model, replicate-aware statistical test, or multiple-testing correction is performed by this signal workflow.",
+            "Peak proximity and intensity differences do not establish splice-event identity, biological causation, pathogenicity, or statistical significance. Interpretation requires suitable biological metadata, replicate samples, validated reference methods, and independent experimental evidence.",
+            "",
+            "Reproducibility",
+            f"Input file: {source_filename}",
+            f"Report generated: {generated_at}",
+            "Retain the original input CSV and parameter settings when reproducing this analysis."
+        ]
+        fig.text(0.07, 0.79, "\n".join(method_lines), fontsize=9,
+                 color=navy, va="top", linespacing=1.55, wrap=True)
+        add_footer(fig, page_no)
+        pdf.savefig(fig, bbox_inches="tight")
+        plt.close(fig)
 
     output.seek(0)
     return output.getvalue()
