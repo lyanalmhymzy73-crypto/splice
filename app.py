@@ -255,6 +255,101 @@ def style_dark_table(dataframe):
                 ]}
             ]))
 
+def match_candidate_peaks(results, tolerance):
+    """
+    Match peaks between two groups by nearest position, one-to-one.
+    This is a signal-level proximity comparison, not splice-event annotation.
+    """
+    if len(results) != 2:
+        return None, "Peak matching currently requires exactly two groups."
+
+    # Prefer WT as the reference when labels are recognizable.
+    labels = [str(r["group"]).strip().lower() for r in results]
+    wt_idx = next((i for i, label in enumerate(labels)
+                   if label in {"wt", "wildtype", "wild_type", "control"}), 0)
+    other_idx = 1 - wt_idx
+    reference, comparison = results[wt_idx], results[other_idx]
+
+    ref_table = reference["table"].copy().reset_index(drop=True)
+    cmp_table = comparison["table"].copy().reset_index(drop=True)
+
+    if ref_table.empty and cmp_table.empty:
+        return pd.DataFrame(), None
+
+    # Generate all possible pairs within tolerance, then greedily select
+    # the closest pairs without reusing either peak.
+    candidate_pairs = []
+    for i, ref_peak in ref_table.iterrows():
+        for j, cmp_peak in cmp_table.iterrows():
+            distance = abs(float(ref_peak["Position"]) -
+                           float(cmp_peak["Position"]))
+            if distance <= tolerance:
+                candidate_pairs.append((distance, i, j))
+    candidate_pairs.sort(key=lambda item: item[0])
+
+    used_ref, used_cmp = set(), set()
+    rows = []
+    for distance, i, j in candidate_pairs:
+        if i in used_ref or j in used_cmp:
+            continue
+        used_ref.add(i)
+        used_cmp.add(j)
+        ref_peak, cmp_peak = ref_table.iloc[i], cmp_table.iloc[j]
+        ref_intensity = float(ref_peak["Corrected intensity"])
+        cmp_intensity = float(cmp_peak["Corrected intensity"])
+        delta = cmp_intensity - ref_intensity
+        pct_change = (delta / ref_intensity * 100) if ref_intensity else np.nan
+        rows.append({
+            "Match status": "Matched by position",
+            f"{reference['group']} position": float(ref_peak["Position"]),
+            f"{comparison['group']} position": float(cmp_peak["Position"]),
+            "Position difference": float(cmp_peak["Position"] - ref_peak["Position"]),
+            f"{reference['group']} intensity": ref_intensity,
+            f"{comparison['group']} intensity": cmp_intensity,
+            "Intensity difference": delta,
+            "Intensity change (%)": pct_change
+        })
+
+    for i, ref_peak in ref_table.iterrows():
+        if i not in used_ref:
+            rows.append({
+                "Match status": f"{reference['group']} only",
+                f"{reference['group']} position": float(ref_peak["Position"]),
+                f"{comparison['group']} position": np.nan,
+                "Position difference": np.nan,
+                f"{reference['group']} intensity": float(ref_peak["Corrected intensity"]),
+                f"{comparison['group']} intensity": np.nan,
+                "Intensity difference": np.nan,
+                "Intensity change (%)": np.nan
+            })
+
+    for j, cmp_peak in cmp_table.iterrows():
+        if j not in used_cmp:
+            rows.append({
+                "Match status": f"{comparison['group']} only",
+                f"{reference['group']} position": np.nan,
+                f"{comparison['group']} position": float(cmp_peak["Position"]),
+                "Position difference": np.nan,
+                f"{reference['group']} intensity": np.nan,
+                f"{comparison['group']} intensity": float(cmp_peak["Corrected intensity"]),
+                "Intensity difference": np.nan,
+                "Intensity change (%)": np.nan
+            })
+
+    matched = pd.DataFrame(rows)
+    if not matched.empty:
+        order = {"Matched by position": 0,
+                 f"{reference['group']} only": 1,
+                 f"{comparison['group']} only": 2}
+        matched["_order"] = matched["Match status"].map(order).fillna(3)
+        matched = matched.sort_values(
+            ["_order", f"{reference['group']} position",
+             f"{comparison['group']} position"],
+            na_position="last"
+        ).drop(columns="_order").reset_index(drop=True)
+    return matched, None
+
+
 def create_pdf(results, threshold, smooth, baseline, min_distance):
     output = BytesIO()
     with PdfPages(output) as pdf:
@@ -331,6 +426,10 @@ with st.sidebar:
     smooth = st.toggle("Savitzky-Golay smoothing", value=True)
     baseline = st.toggle("Baseline correction", value=True)
     min_distance = st.slider("Minimum peak distance", 1, 100, 10)
+    match_tolerance = st.slider(
+        "Peak matching tolerance (position units)", 1, 30, 8,
+        help="Maximum position difference allowed for a one-to-one candidate-peak match."
+    )
     st.markdown("---")
     st.caption("Research prototype • Exploratory signal analysis")
 
@@ -421,7 +520,8 @@ elif page == "Analyze Data":
                 st.session_state["splice_results"] = results
                 st.session_state["splice_settings"] = {
                     "threshold": threshold, "smooth": smooth,
-                    "baseline": baseline, "min_distance": min_distance
+                    "baseline": baseline, "min_distance": min_distance,
+                    "match_tolerance": match_tolerance
                 }
                 st.session_state["splice_filename"] = uploaded_file.name
                 st.success("Analysis completed. Open Comparison or Research Reports to review the output.")
@@ -455,6 +555,40 @@ elif page == "Comparison":
             with cols[i % len(cols)]:
                 st.metric(f"{result['group']} · candidate peaks", result["count"])
                 st.caption(f"Maximum corrected intensity: {result['maximum']:.3f}")
+
+        st.markdown("### Peak matching analysis")
+        st.caption(
+            "Candidate peaks are paired one-to-one by nearest position within the selected tolerance. "
+            "This is a signal-level comparison, not proof that two peaks represent the same splice event."
+        )
+        if len(results) == 2:
+            matched_table, match_error = match_candidate_peaks(results, match_tolerance)
+            if match_error:
+                st.info(match_error)
+            elif matched_table is not None and not matched_table.empty:
+                matched_count = int((matched_table["Match status"] == "Matched by position").sum())
+                left_only = int(matched_table["Match status"].str.endswith(" only").sum())
+                mm1, mm2, mm3 = st.columns(3)
+                mm1.metric("Position-matched pairs", matched_count)
+                mm2.metric("Unmatched candidates", left_only)
+                mm3.metric("Matching tolerance", f"±{match_tolerance}")
+                st.dataframe(
+                    style_dark_table(matched_table.round(3)),
+                    use_container_width=True,
+                    hide_index=True,
+                    height=min(380, 42 * (len(matched_table) + 1))
+                )
+                st.download_button(
+                    "Download peak matching results",
+                    matched_table.to_csv(index=False).encode("utf-8"),
+                    file_name="SPLICE_LENS_peak_matching.csv",
+                    mime="text/csv",
+                    key="download_peak_matching"
+                )
+            else:
+                st.info("No candidate peaks were detected for matching.")
+        else:
+            st.info("Peak matching is available when exactly two groups are present.")
 
         st.markdown("### Candidate peak overview")
         overview_parts = []
