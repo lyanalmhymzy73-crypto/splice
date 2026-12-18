@@ -415,46 +415,133 @@ def build_signal_interpretation(results, matched_table):
     return summary
 
 
-def create_pdf(results, threshold, smooth, baseline, min_distance):
+def create_pdf(results, threshold, smooth, baseline, min_distance,
+               match_tolerance=8, source_filename="Uploaded CSV"):
+    """Build a reproducible, multi-page PDF report from the current signal analysis."""
     output = BytesIO()
+    generated_at = datetime.now().astimezone().isoformat(timespec="seconds")
+
+    matched_table = None
+    interpretation = None
+    if len(results) == 2:
+        matched_table, _ = match_candidate_peaks(results, match_tolerance)
+        if matched_table is not None and not matched_table.empty:
+            interpretation = build_signal_interpretation(results, matched_table)
+
     with PdfPages(output) as pdf:
+        # Page 1: processed signal comparison.
         fig = make_comparison_figure(results)
+        fig.suptitle("SPLICE_LENS | Signal comparison", fontsize=15, fontweight="bold")
         pdf.savefig(fig, bbox_inches="tight", facecolor=fig.get_facecolor())
         plt.close(fig)
 
-        fig, ax = plt.subplots(figsize=(10, 6))
-        fig.patch.set_facecolor("white")
+        # Page 2: report overview and reproducibility metadata.
+        fig, ax = plt.subplots(figsize=(11.7, 8.3))
         ax.axis("off")
-        report = [
+        lines = [
             "SPLICE_LENS | RESEARCH REPORT",
             "",
-            f"Generated: {datetime.now().isoformat(timespec='seconds')}",
+            f"Generated: {generated_at}",
+            f"Input file: {source_filename}",
+            "",
+            "ANALYSIS SETTINGS",
             f"Peak threshold: {threshold}%",
-            f"Smoothing: {'Enabled' if smooth else 'Disabled'}",
+            f"Savitzky-Golay smoothing: {'Enabled' if smooth else 'Disabled'}",
             f"Baseline correction: {'Enabled' if baseline else 'Disabled'}",
             f"Minimum peak distance: {min_distance}",
+            f"Peak matching tolerance: +/-{match_tolerance} position units",
             "",
-            "CANDIDATE PEAK SUMMARY"
+            "GROUP SUMMARY"
         ]
         for result in results:
-            report.extend([
+            lines.extend([
                 "",
                 f"Group: {result['group']}",
-                f"Input points: {result['input_points']}",
+                f"Input points after cleaning: {result['input_points']}",
                 f"Candidate peaks: {result['count']}",
                 f"Maximum corrected intensity: {result['maximum']:.4f}"
             ])
-        report.extend([
-            "", "INTERPRETATION AND LIMITATIONS",
-            "Peak detection identifies signal features only.",
-            "It does not establish splice isoform identity or biological effect.",
-            "Interpretation requires suitable reference data and experimental evidence.",
-            "This research prototype is not a clinical diagnostic tool."
+
+        if interpretation:
+            lines.extend([
+                "",
+                "AUTOMATED SIGNAL INTERPRETATION",
+                f"Position-matched pairs: {interpretation['matched_count']}",
+                f"{interpretation['reference_group']}-only candidates: {interpretation['reference_only']}",
+                f"{interpretation['comparison_group']}-only candidates: {interpretation['comparison_only']}",
+            ])
+            median_change = interpretation["median_intensity_change_pct"]
+            lines.append(
+                "Median intensity change "
+                f"({interpretation['comparison_group']} vs {interpretation['reference_group']}): "
+                + (f"{median_change:+.2f}%" if median_change is not None else "Not available")
+            )
+            largest = interpretation["largest_change"]
+            if largest and largest["change_pct"] is not None:
+                lines.append(
+                    f"Largest absolute matched-peak intensity change: "
+                    f"{abs(largest['change_pct']):.2f}% ({largest['direction']})"
+                )
+
+        lines.extend([
+            "",
+            "SCIENTIFIC SCOPE AND LIMITATIONS",
+            "This report describes signal-processing outputs and candidate peak features.",
+            "Peak proximity does not establish splice-event or isoform identity.",
+            "Unmatched peaks do not prove biological gain or loss of a splice event.",
+            "Intensity differences depend on preprocessing and selected thresholds.",
+            "Biological conclusions require appropriate transcript/event annotation,",
+            "replicates, controls, validated reference methods, and independent evidence.",
+            "SPLICE_LENS is a research prototype, not a clinical diagnostic tool."
         ])
-        ax.text(.05, .95, "\n".join(report), va="top", ha="left",
-                fontsize=10, family="monospace", color="#14283B")
+
+        ax.text(0.055, 0.96, "\n".join(lines), va="top", ha="left",
+                fontsize=9.2, family="DejaVu Sans", color="#172B3A",
+                linespacing=1.35, wrap=True)
         pdf.savefig(fig, bbox_inches="tight")
         plt.close(fig)
+
+        # Page 3: peak matching table, when two groups are available.
+        if matched_table is not None and not matched_table.empty:
+            display_table = matched_table.copy().replace({np.nan: ""}).round(3)
+            fig, ax = plt.subplots(figsize=(14, max(4.5, 0.55 * (len(display_table) + 2))))
+            ax.axis("off")
+            ax.set_title("Peak matching results", fontsize=14, fontweight="bold", pad=18)
+            table = ax.table(
+                cellText=display_table.astype(str).values,
+                colLabels=display_table.columns.tolist(),
+                cellLoc="center", colLoc="center", loc="center"
+            )
+            table.auto_set_font_size(False)
+            table.set_fontsize(7.5)
+            table.scale(1, 1.55)
+            pdf.savefig(fig, bbox_inches="tight")
+            plt.close(fig)
+
+        # Candidate peak table pages, one per group.
+        for result in results:
+            peak_table = result["table"].copy().round(4)
+            fig, ax = plt.subplots(figsize=(10.5, max(4.0, 0.45 * (len(peak_table) + 3))))
+            ax.axis("off")
+            ax.set_title(
+                f"{result['group']} | Candidate peak table ({result['count']} peaks)",
+                fontsize=13, fontweight="bold", pad=16
+            )
+            if peak_table.empty:
+                ax.text(0.05, 0.6, "No candidate peaks met the selected detection settings.",
+                        fontsize=10)
+            else:
+                table = ax.table(
+                    cellText=peak_table.astype(str).values,
+                    colLabels=peak_table.columns.tolist(),
+                    cellLoc="center", colLoc="center", loc="center"
+                )
+                table.auto_set_font_size(False)
+                table.set_fontsize(9)
+                table.scale(1, 1.5)
+            pdf.savefig(fig, bbox_inches="tight")
+            plt.close(fig)
+
     output.seek(0)
     return output.getvalue()
 
@@ -754,19 +841,48 @@ elif page == "Research Reports":
     else:
         settings = st.session_state.get("splice_settings", {})
         st.markdown("#### Report contents")
-        st.markdown("- Signal comparison plot\n- Candidate peak counts and maximum corrected intensities\n- Analysis parameters and generation timestamp\n- Interpretation limitations")
+        st.markdown(
+            "- Processed signal comparison plot\\n"
+            "- Reproducibility metadata and analysis settings\\n"
+            "- Candidate peak counts and maximum corrected intensities\\n"
+            "- Peak-matching table and unmatched candidates (when two groups are available)\\n"
+            "- Automated descriptive signal interpretation\\n"
+            "- Candidate peak tables for each group\\n"
+            "- Scientific scope and limitations"
+        )
         st.markdown("#### Analysis settings")
         s1, s2, s3, s4 = st.columns(4)
         s1.metric("Threshold", f"{settings.get('threshold', threshold)}%")
         s2.metric("Smoothing", "On" if settings.get("smooth", smooth) else "Off")
         s3.metric("Baseline correction", "On" if settings.get("baseline", baseline) else "Off")
         s4.metric("Minimum distance", settings.get("min_distance", min_distance))
+        if len(results) == 2:
+            report_matches, _ = match_candidate_peaks(
+                results, settings.get("match_tolerance", match_tolerance)
+            )
+            if report_matches is not None and not report_matches.empty:
+                st.markdown("#### Peak matching preview")
+                st.dataframe(
+                    style_dark_table(report_matches.round(3)),
+                    use_container_width=True,
+                    hide_index=True
+                )
+                st.download_button(
+                    "Download report matching table (CSV)",
+                    report_matches.to_csv(index=False).encode("utf-8"),
+                    file_name="SPLICE_LENS_report_peak_matching.csv",
+                    mime="text/csv",
+                    key="report_matching_csv"
+                )
+
         pdf_data = create_pdf(
             results,
             settings.get("threshold", threshold),
             settings.get("smooth", smooth),
             settings.get("baseline", baseline),
-            settings.get("min_distance", min_distance)
+            settings.get("min_distance", min_distance),
+            settings.get("match_tolerance", match_tolerance),
+            st.session_state.get("splice_filename", "Uploaded CSV")
         )
         st.download_button(
             "Download research report (PDF)",
