@@ -350,6 +350,71 @@ def match_candidate_peaks(results, tolerance):
     return matched, None
 
 
+
+def build_signal_interpretation(results, matched_table):
+    """Create cautious, descriptive text from signal-level peak comparisons only."""
+    if len(results) != 2 or matched_table is None or matched_table.empty:
+        return None
+
+    labels = [str(r["group"]).strip().lower() for r in results]
+    ref_idx = next((i for i, label in enumerate(labels)
+                    if label in {"wt", "wildtype", "wild_type", "control"}), 0)
+    cmp_idx = 1 - ref_idx
+    reference, comparison = results[ref_idx], results[cmp_idx]
+
+    ref_pos_col = f"{reference['group']} position"
+    cmp_pos_col = f"{comparison['group']} position"
+    ref_int_col = f"{reference['group']} intensity"
+    cmp_int_col = f"{comparison['group']} intensity"
+
+    matched = matched_table[
+        matched_table["Match status"] == "Matched by position"
+    ].copy()
+    ref_only = int((matched_table["Match status"] == f"{reference['group']} only").sum())
+    cmp_only = int((matched_table["Match status"] == f"{comparison['group']} only").sum())
+
+    summary = {
+        "reference_group": reference["group"],
+        "comparison_group": comparison["group"],
+        "matched_count": len(matched),
+        "reference_only": ref_only,
+        "comparison_only": cmp_only,
+        "median_intensity_change_pct": None,
+        "largest_change": None,
+        "matched_details": []
+    }
+
+    if not matched.empty:
+        matched["__abs_change"] = matched["Intensity change (%)"].abs()
+        valid_pct = matched["Intensity change (%)"].replace(
+            [np.inf, -np.inf], np.nan
+        ).dropna()
+        if not valid_pct.empty:
+            summary["median_intensity_change_pct"] = float(valid_pct.median())
+
+        largest = matched.loc[matched["__abs_change"].idxmax()]
+        pct = largest["Intensity change (%)"]
+        summary["largest_change"] = {
+            "reference_position": float(largest[ref_pos_col]),
+            "comparison_position": float(largest[cmp_pos_col]),
+            "change_pct": float(pct) if pd.notna(pct) else None,
+            "direction": "higher" if pd.notna(pct) and pct > 0
+                         else "lower" if pd.notna(pct) and pct < 0
+                         else "unchanged"
+        }
+
+        for _, row in matched.iterrows():
+            pct = row["Intensity change (%)"]
+            summary["matched_details"].append({
+                "reference_position": float(row[ref_pos_col]),
+                "comparison_position": float(row[cmp_pos_col]),
+                "position_delta": float(row["Position difference"]),
+                "intensity_change_pct": float(pct) if pd.notna(pct) else None
+            })
+
+    return summary
+
+
 def create_pdf(results, threshold, smooth, baseline, min_distance):
     output = BytesIO()
     with PdfPages(output) as pdf:
@@ -589,6 +654,62 @@ elif page == "Comparison":
                 st.info("No candidate peaks were detected for matching.")
         else:
             st.info("Peak matching is available when exactly two groups are present.")
+
+        st.markdown("### Automated signal interpretation")
+        st.caption(
+            "A descriptive summary of the detected signal features. "
+            "It does not infer splice isoforms, splice events, pathogenicity, or biological causation."
+        )
+        if len(results) == 2 and matched_table is not None and not matched_table.empty:
+            interpretation = build_signal_interpretation(results, matched_table)
+            ref_name = interpretation["reference_group"]
+            cmp_name = interpretation["comparison_group"]
+
+            i1, i2, i3 = st.columns(3)
+            i1.metric("Position-matched pairs", interpretation["matched_count"])
+            i2.metric(f"{ref_name}-only peaks", interpretation["reference_only"])
+            i3.metric(f"{cmp_name}-only peaks", interpretation["comparison_only"])
+
+            if interpretation["median_intensity_change_pct"] is not None:
+                st.metric(
+                    f"Median intensity change ({cmp_name} vs {ref_name})",
+                    f"{interpretation['median_intensity_change_pct']:+.1f}%"
+                )
+            else:
+                st.info("No finite intensity-change values were available for the matched peaks.")
+
+            largest = interpretation["largest_change"]
+            if largest:
+                direction = largest["direction"]
+                pct = largest["change_pct"]
+                if pct is not None:
+                    st.write(
+                        f"The largest absolute intensity change among position-matched pairs "
+                        f"was **{abs(pct):.1f}% ({direction})**, comparing position "
+                        f"**{largest['reference_position']:.0f}** in {ref_name} with "
+                        f"**{largest['comparison_position']:.0f}** in {cmp_name}."
+                    )
+
+            if interpretation["reference_only"] or interpretation["comparison_only"]:
+                st.write(
+                    f"Unmatched detected candidates: **{interpretation['reference_only']}** "
+                    f"found only in {ref_name}, and **{interpretation['comparison_only']}** "
+                    f"found only in {cmp_name}, under the current peak-detection settings "
+                    f"and matching tolerance."
+                )
+            else:
+                st.write("All detected candidate peaks were paired within the selected tolerance.")
+
+            with st.expander("Interpretation scope and limitations"):
+                st.markdown(
+                    "- Matching is based only on proximity of signal-peak positions.\\n"
+                    "- Peak intensity differences are descriptive and depend on preprocessing and thresholds.\\n"
+                    "- An unmatched peak is not proof of a newly created or lost splice event.\\n"
+                    "- Biological interpretation requires transcript/event annotation, suitable controls, "
+                    "replicates, and independent validation."
+                )
+        else:
+            st.info("Automated interpretation requires exactly two groups and at least one detected candidate peak.")
 
         st.markdown("### Candidate peak overview")
         overview_parts = []
