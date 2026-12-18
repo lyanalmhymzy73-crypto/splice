@@ -213,7 +213,7 @@ def analyze_signal(data, group_name, threshold, smooth, baseline, min_distance):
     }
 
 def make_comparison_figure(results):
-    fig, ax = plt.subplots(figsize=(12, 4.8))
+    fig, ax = plt.subplots(figsize=(14, 6.2))
     fig.patch.set_facecolor("#08182A")
     palette = ["#19D6C5", "#48A9FF", "#A879FF", "#F4B860"]
     for i, result in enumerate(results):
@@ -233,6 +233,27 @@ def make_comparison_figure(results):
               labelcolor="#EAF5FF")
     fig.tight_layout()
     return fig
+
+def style_dark_table(dataframe):
+    """Apply a dark, high-contrast style to tables where Streamlit supports Styler."""
+    return (dataframe.style
+            .set_properties(**{
+                "background-color": "#0D2038",
+                "color": "#EAF5FF",
+                "border-color": "#29445D",
+                "text-align": "left"
+            })
+            .set_table_styles([
+                {"selector": "th", "props": [
+                    ("background-color", "#12334D"),
+                    ("color", "#5CEBDD"),
+                    ("border-color", "#29445D"),
+                    ("font-weight", "700")
+                ]},
+                {"selector": "td", "props": [
+                    ("border-color", "#29445D")
+                ]}
+            ]))
 
 def create_pdf(results, threshold, smooth, baseline, min_distance):
     output = BytesIO()
@@ -435,19 +456,35 @@ elif page == "Comparison":
                 st.metric(f"{result['group']} · candidate peaks", result["count"])
                 st.caption(f"Maximum corrected intensity: {result['maximum']:.3f}")
 
-        st.markdown("### Candidate peak tables")
+        st.markdown("### Candidate peak overview")
+        overview_parts = []
         for result in results:
+            if not result["table"].empty:
+                part = result["table"].copy()
+                part.insert(0, "Group", result["group"])
+                overview_parts.append(part)
+        if overview_parts:
+            overview = pd.concat(overview_parts, ignore_index=True)
+            overview = overview.sort_values(["Group", "Position"])
+            st.dataframe(style_dark_table(overview), use_container_width=True,
+                         hide_index=True, height=min(360, 38 * (len(overview) + 1)))
+        else:
+            st.info("No candidate peaks were detected in the current groups.")
+
+        st.markdown("### Candidate peak tables")
+        for idx, result in enumerate(results):
             with st.expander(f"{result['group']} — {result['count']} candidate peaks", expanded=True):
                 if result["table"].empty:
                     st.info("No candidate peaks met the current detection settings.")
                 else:
-                    st.dataframe(result["table"], use_container_width=True, hide_index=True)
+                    st.dataframe(style_dark_table(result["table"]),
+                                 use_container_width=True, hide_index=True)
                     st.download_button(
                         f"Download {result['group']} peak table",
                         result["table"].to_csv(index=False).encode("utf-8"),
                         file_name=f"{result['group']}_candidate_peaks.csv",
                         mime="text/csv",
-                        key=f"download_{i}_{result['group']}"
+                        key=f"download_{idx}_{result['group']}"
                     )
 
         st.warning("Candidate peaks are signal features only. They do not identify splice isoforms or prove a biological effect.")
